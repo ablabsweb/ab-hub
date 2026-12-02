@@ -1,0 +1,260 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum Role {
+  MASTER
+  UNIT_ADMIN
+  GUARDIAN
+}
+
+// Quem vende uniforme: MASTER = venda pelo sistema (pedido cai para o adm master)
+// UNIT = venda física na unidade (o sistema não recebe pedidos)
+enum UniformSales {
+  MASTER
+  UNIT
+}
+
+enum PaymentStatus {
+  OPEN
+  PAID
+  CANCELED
+}
+
+enum AnnouncementKind {
+  PROFESSOR
+  CAMPEONATO
+  GERAL
+}
+
+enum OrderStatus {
+  NEW
+  PAID
+  DELIVERED
+  CANCELED
+}
+
+enum Presence {
+  YES
+  NO
+}
+
+model Unit {
+  id            String       @id @default(cuid())
+  name          String
+  slug          String       @unique
+  city          String?
+  uniformSales  UniformSales @default(UNIT)
+  active        Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+
+  users         User[]
+  students      Student[]
+  payments      Payment[]
+  messages      Message[]
+  announcements Announcement[]
+  tournaments   Tournament[]
+  trainings     TrainingSlot[]
+  orders        UniformOrder[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role
+  phone        String?
+  cpf          String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  unitId       String?
+  unit         Unit?    @relation(fields: [unitId], references: [id])
+
+  students     StudentGuardian[]
+  messages     Message[]
+  announcements Announcement[]
+  confirmations TournamentConfirmation[]
+  orders       UniformOrder[]
+  paidPayments Payment[] @relation("PaidBy")
+
+  @@index([unitId])
+}
+
+model Student {
+  id         String   @id @default(cuid())
+  unitId     String
+  unit       Unit     @relation(fields: [unitId], references: [id])
+  name       String
+  birthDate  DateTime?
+  category   String?            // ex.: Sub-9, Sub-11
+  monthlyFeeCents Int @default(0)
+  dueDay     Int      @default(10)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  guardians  StudentGuardian[]
+  payments   Payment[]
+  confirmations TournamentConfirmation[]
+  orders     UniformOrder[]
+
+  @@index([unitId])
+}
+
+model StudentGuardian {
+  studentId  String
+  guardianId String
+  student    Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  guardian   User    @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+
+  @@id([studentId, guardianId])
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  unitId      String
+  unit        Unit          @relation(fields: [unitId], references: [id])
+  studentId   String
+  student     Student       @relation(fields: [studentId], references: [id])
+  reference   String        // "2026-12"
+  dueDate     DateTime
+  amountCents Int
+  status      PaymentStatus @default(OPEN)
+  paidAt      DateTime?
+  method      String?       // dinheiro, pix, cartão...
+  paidById    String?
+  paidBy      User?         @relation("PaidBy", fields: [paidById], references: [id])
+  createdAt   DateTime      @default(now())
+  receipt     Receipt?
+
+  @@unique([studentId, reference])
+  @@index([unitId, status])
+}
+
+model Receipt {
+  id        String   @id @default(cuid())
+  number    Int      @unique @default(autoincrement())
+  paymentId String   @unique
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  issuedAt  DateTime @default(now())
+}
+
+// Recado enviado pelo responsável para a gestão da unidade
+model Message {
+  id         String    @id @default(cuid())
+  unitId     String
+  unit       Unit      @relation(fields: [unitId], references: [id])
+  guardianId String
+  guardian   User      @relation(fields: [guardianId], references: [id])
+  subject    String
+  body       String
+  reply      String?
+  repliedAt  DateTime?
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([unitId, readAt])
+}
+
+model Announcement {
+  id        String           @id @default(cuid())
+  unitId    String
+  unit      Unit             @relation(fields: [unitId], references: [id])
+  authorId  String
+  author    User             @relation(fields: [authorId], references: [id])
+  kind      AnnouncementKind @default(GERAL)
+  title     String
+  body      String
+  teacher   String?          // nome do professor, quando for aviso de professor
+  createdAt DateTime         @default(now())
+
+  @@index([unitId, createdAt])
+}
+
+model Tournament {
+  id          String   @id @default(cuid())
+  unitId      String
+  unit        Unit     @relation(fields: [unitId], references: [id])
+  name        String
+  date        DateTime
+  location    String?
+  category    String?
+  description String?
+  createdAt   DateTime @default(now())
+
+  confirmations TournamentConfirmation[]
+
+  @@index([unitId, date])
+}
+
+model TournamentConfirmation {
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  studentId    String
+  student      Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  guardianId   String
+  guardian     User       @relation(fields: [guardianId], references: [id])
+  presence     Presence
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([tournamentId, studentId])
+}
+
+model TrainingSlot {
+  id        String @id @default(cuid())
+  unitId    String
+  unit      Unit   @relation(fields: [unitId], references: [id])
+  category  String            // ex.: Sub-9
+  weekday   Int               // 0=domingo ... 6=sábado
+  startTime String            // "18:00"
+  endTime   String            // "19:00"
+  location  String?
+  teacher   String?
+
+  @@index([unitId])
+}
+
+// Catálogo de uniformes gerenciado pelo adm master
+model UniformItem {
+  id         String   @id @default(cuid())
+  name       String
+  priceCents Int
+  sizes      String   @default("PP,P,M,G,GG") // lista separada por vírgula
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
+
+model UniformOrder {
+  id         String      @id @default(cuid())
+  number     Int         @unique @default(autoincrement())
+  unitId     String
+  unit       Unit        @relation(fields: [unitId], references: [id])
+  guardianId String
+  guardian   User        @relation(fields: [guardianId], references: [id])
+  studentId  String
+  student    Student     @relation(fields: [studentId], references: [id])
+  status     OrderStatus @default(NEW)
+  note       String?
+  createdAt  DateTime    @default(now())
+  items      OrderItem[]
+
+  @@index([status, createdAt])
+}
+
+model OrderItem {
+  id         String       @id @default(cuid())
+  orderId    String
+  order      UniformOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  name       String
+  priceCents Int
+  size       String
+  qty        Int
+}
